@@ -37,7 +37,8 @@ def initialization(cfgs, training):
 
     msg_mgr.log_info(engine_cfg)
 
-    seed = torch.distributed.get_rank()
+    base_seed = int(os.environ.get('FYP_SEED', '0'))
+    seed = base_seed * 100 + torch.distributed.get_rank()
     init_seeds(seed)
 
 
