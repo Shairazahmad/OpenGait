@@ -11,6 +11,7 @@ BaseModel.run_test(model)
 """
 import torch
 import numpy as np
+import os
 import os.path as osp
 import torch.nn as nn
 import torch.optim as optim
@@ -453,6 +454,23 @@ class BaseModel(MetaModel, nn.Module):
 
             info_dict.update({
                 'labels': label_list, 'types': types_list, 'views': views_list})
+            # FYP prediction export: writes one npz file, changes no result
+            try:
+                export_dir = os.path.join(model.save_path, 'export')
+                os.makedirs(export_dir, exist_ok=True)
+                export_name = os.environ.get(
+                    'FYP_EXPORT_NAME',
+                    str(evaluator_cfg['save_name']) + '-iter' + str(model.iteration))
+                np.savez_compressed(
+                    os.path.join(export_dir, export_name + '.npz'),
+                    embeddings=info_dict['embeddings'],
+                    labels=np.asarray(label_list),
+                    types=np.asarray(types_list),
+                    views=np.asarray(views_list))
+                model.msg_mgr.log_info('FYP export saved: ' + export_name + '.npz')
+            except Exception as exc:
+                model.msg_mgr.log_info('FYP export failed: ' + repr(exc))
+            # end FYP prediction export
 
             if 'eval_func' in evaluator_cfg.keys():
                 eval_func = evaluator_cfg["eval_func"]
