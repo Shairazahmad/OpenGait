@@ -1,4 +1,5 @@
 import math
+import os
 import random
 import torch
 import torch.distributed as dist
@@ -20,6 +21,16 @@ class TripletSampler(tordata.sampler.Sampler):
                 self.world_size, batch_size[0], batch_size[1]))
         self.rank = dist.get_rank()
 
+        # FYP condition-balanced sampling: weight coat ('cl-') sequences
+        cl_weight = max(1, int(os.environ.get('FYP_CL_WEIGHT', '1')))
+        self.indices_dict = {}
+        for pid, idxs in dataset.indices_dict.items():
+            pool = []
+            for idx in idxs:
+                is_coat = str(dataset.types_list[idx]).lower().startswith('cl')
+                pool.extend([idx] * (cl_weight if is_coat else 1))
+            self.indices_dict[pid] = pool
+
     def __iter__(self):
         while True:
             sample_indices = []
@@ -27,7 +38,7 @@ class TripletSampler(tordata.sampler.Sampler):
                 self.dataset.label_set, self.batch_size[0])
 
             for pid in pid_list:
-                indices = self.dataset.indices_dict[pid]
+                indices = self.indices_dict[pid]
                 indices = sync_random_sample_list(
                     indices, k=self.batch_size[1])
                 sample_indices += indices
