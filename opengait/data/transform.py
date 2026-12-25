@@ -229,6 +229,72 @@ class RandomAffine(object):
         
 # ******************************************
 
+class GarmentSilhouette(object):
+    """FYP custom augmentation: parametric coat-like silhouette shaping.
+    Applied to a whole sequence [S, H, W] with values in 0..1 (after
+    BaseSilCuttingTransform, 64 x 44). With probability `prob`:
+      - widens the torso rows from shoulder_row down to a random hem_row
+        with a linear flare (shoulder_flare px -> hem_flare px),
+      - optionally closes the gap between the legs for a few rows below the
+        hem (a coat hides that gap),
+      - leaves head (rows < shoulder_row) and lower legs/feet untouched.
+    Random parameters are drawn once per sequence, so the simulated garment
+    stays consistent across the frames of that walk.
+    """
+    def __init__(self, prob=0.5, shoulder_row=12, hem_range=(38, 52),
+                 shoulder_flare=(0, 2), hem_flare=(1, 4), leg_close_range=(0, 8)):
+        self.prob = prob
+        self.shoulder_row = shoulder_row
+        self.hem_range = hem_range
+        self.shoulder_flare = shoulder_flare
+        self.hem_flare = hem_flare
+        self.leg_close_range = leg_close_range
+    @staticmethod
+    def _dilate1(mask):
+        out = mask.copy()
+        out[:, 1:] |= mask[:, :-1]
+        out[:, :-1] |= mask[:, 1:]
+        return out
+    def _apply_frame(self, frame, flares, hem_row, close_rows):
+        mask = frame > 0.5
+        h, w = mask.shape
+        cur = mask
+        out = mask.copy()
+        max_k = int(flares.max())
+        for k in range(1, max_k + 1):
+            cur = self._dilate1(cur)
+            rows = flares == k
+            out[rows] = cur[rows]
+        if close_rows > 0:
+            for r in range(hem_row, min(hem_row + close_rows, h)):
+                cols = np.flatnonzero(mask[r])
+                if cols.size:
+                    out[r, cols[0]:cols[-1] + 1] = True
+        added = out & ~mask
+        result = frame.copy()
+        result[added] = 1.0
+        return result
+    def __call__(self, seq):
+        if random.uniform(0, 1) >= self.prob:
+            return seq
+        h = seq.shape[-2]
+        hem_row = random.randint(int(self.hem_range[0]), int(self.hem_range[1]))
+        hem_row = min(hem_row, h - 2)
+        shoulder_row = min(self.shoulder_row, hem_row - 2)
+        s_flare = random.randint(int(self.shoulder_flare[0]), int(self.shoulder_flare[1]))
+        h_flare = random.randint(int(self.hem_flare[0]), int(self.hem_flare[1]))
+        close_rows = random.randint(int(self.leg_close_range[0]), int(self.leg_close_range[1]))
+        flares = np.zeros(h, dtype=np.int32)
+        span = max(1, hem_row - shoulder_row)
+        for r in range(shoulder_row, hem_row + 1):
+            t = (r - shoulder_row) / span
+            flares[r] = int(round(s_flare + (h_flare - s_flare) * t))
+        out = np.empty_like(seq)
+        for i in range(seq.shape[0]):
+            out[i] = self._apply_frame(seq[i], flares, hem_row, close_rows)
+        return out
+
+
 def Compose(trf_cfg):
     assert is_list(trf_cfg)
     transform = T.Compose([get_transform(cfg) for cfg in trf_cfg])
@@ -438,7 +504,7 @@ class RandomPartBlur():
                 _seq_ = seq.copy()
                 _seq_ = _seq_[top:bot, ...]
                 _seq_ = cv2.GaussianBlur(_seq_, ksize=(3, 3), sigmaX=0)
-                _seq_ = (_seq_ > 0.2).astype(np.float)
+                _seq_ = (_seq_ > 0.2).astype(np.float32)
                 seq[top:bot, ...] = _seq_
                 seq = seq.transpose(2, 0, 1) # [h, w, s] -> [s, h, w]
 
